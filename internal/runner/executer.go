@@ -63,15 +63,9 @@ func (r *Runner) ExecuteCrawling() error {
 		_ = r.state.InFlightUrls.Set(addSchemeIfNotExists(input), struct{}{})
 	}
 
-	defer func() {
-		if err := r.crawler.Close(); err != nil {
-			gologger.Error().Msgf("Error closing crawler: %v\n", err)
-		}
-	}()
-
 	wg := sizedwaitgroup.New(r.options.Parallelism)
 	for _, input := range inputs {
-		if !r.networkpolicy.Validate(input) {
+		if r.networkpolicy != nil && !r.networkpolicy.Validate(input) {
 			gologger.Info().Msgf("Skipping excluded host %s", input)
 			continue
 		}

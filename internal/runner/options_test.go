@@ -68,3 +68,14 @@ func TestValidateHeadlessFlags(t *testing.T) {
 		require.NoError(t, err)
 	})
 }
+
+func TestParseInputsSkipsDashAndBlanks(t *testing.T) {
+	r := &Runner{
+		options: &types.Options{
+			URLs: []string{"", "  ", "-", "https://example.com", "https://example.com", "https://sub.example.com"},
+		},
+		stdin: false,
+	}
+	inputs := r.parseInputs()
+	require.Equal(t, []string{"https://example.com", "https://sub.example.com"}, inputs)
+}

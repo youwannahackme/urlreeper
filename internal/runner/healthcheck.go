@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/go-rod/rod/lib/launcher"
 	"github.com/projectdiscovery/goflags"
@@ -52,7 +53,8 @@ func DoHealthCheck(options *types.Options, flagSet *goflags.FlagSet) string {
 		testResult += fmt.Sprintf(" (%s)", err)
 	}
 	_, _ = fmt.Fprintf(&test, "Config file \"%s\" Write => %s\n", cfgFilePath, testResult)
-	c4, err := net.Dial("tcp4", "scanme.sh:80")
+	const dialTimeout = 5 * time.Second
+	c4, err := net.DialTimeout("tcp4", "scanme.sh:80", dialTimeout)
 	if err == nil && c4 != nil {
 		_ = c4.Close()
 	}
@@ -61,7 +63,7 @@ func DoHealthCheck(options *types.Options, flagSet *goflags.FlagSet) string {
 		testResult = fmt.Sprintf("Ko (%s)", err)
 	}
 	_, _ = fmt.Fprintf(&test, "TCP IPv4 connectivity to scanme.sh:80 => %s\n", testResult)
-	c6, err := net.Dial("tcp6", "scanme.sh:80")
+	c6, err := net.DialTimeout("tcp6", "scanme.sh:80", dialTimeout)
 	if err == nil && c6 != nil {
 		_ = c6.Close()
 	}
@@ -70,7 +72,7 @@ func DoHealthCheck(options *types.Options, flagSet *goflags.FlagSet) string {
 		testResult = fmt.Sprintf("Ko (%s)", err)
 	}
 	_, _ = fmt.Fprintf(&test, "TCP IPv6 connectivity to scanme.sh:80 => %s\n", testResult)
-	u4, err := net.Dial("udp4", "scanme.sh:53")
+	u4, err := net.DialTimeout("udp4", "scanme.sh:53", dialTimeout)
 	if err == nil && u4 != nil {
 		_ = u4.Close()
 	}
@@ -78,8 +80,8 @@ func DoHealthCheck(options *types.Options, flagSet *goflags.FlagSet) string {
 	if err != nil {
 		testResult = fmt.Sprintf("Ko (%s)", err)
 	}
-	_, _ = fmt.Fprintf(&test, "UDP IPv4 connectivity to scanme.sh:80 => %s\n", testResult)
-	u6, err := net.Dial("udp6", "scanme.sh:80")
+	_, _ = fmt.Fprintf(&test, "UDP IPv4 connectivity to scanme.sh:53 => %s\n", testResult)
+	u6, err := net.DialTimeout("udp6", "scanme.sh:53", dialTimeout)
 	if err == nil && u6 != nil {
 		_ = u6.Close()
 	}
@@ -87,17 +89,16 @@ func DoHealthCheck(options *types.Options, flagSet *goflags.FlagSet) string {
 	if err != nil {
 		testResult = fmt.Sprintf("Ko (%s)", err)
 	}
-	_, _ = fmt.Fprintf(&test, "UDP IPv6 connectivity to scanme.sh:80 => %s\n", testResult)
+	_, _ = fmt.Fprintf(&test, "UDP IPv6 connectivity to scanme.sh:53 => %s\n", testResult)
 
 	// attempt to identify if chrome is installed locally
 	if chromePath, hasChrome := launcher.LookPath(); hasChrome {
 		_, _ = fmt.Fprintf(&test, "Chrome binary path => %s\n", chromePath)
 	} else {
-		if chromePath, err := exec.LookPath("chrome"); err == nil {
-			_, _ = fmt.Fprintf(&test, "Potential chrome binary path (linux/osx) => %s\n", chromePath)
-		}
-		if chromePath, err := exec.LookPath("chrome.exe"); err == nil {
-			_, _ = fmt.Fprintf(&test, "Potential chrome.exe binary path (windows) => %s\n", chromePath)
+		for _, bin := range []string{"chromium", "chromium-browser", "google-chrome", "chrome", "chrome.exe"} {
+			if chromePath, err := exec.LookPath(bin); err == nil {
+				_, _ = fmt.Fprintf(&test, "Potential %s binary path => %s\n", bin, chromePath)
+			}
 		}
 	}
 

@@ -130,34 +130,44 @@ func readCustomFormConfig(formConfig string) error {
 	return nil
 }
 
-// parseInputs parses the inputs returning a slice of URLs
+// parseInputs parses the inputs returning a deduplicated slice of URLs in input order
 func (r *Runner) parseInputs() []string {
 	values := make(map[string]struct{})
-	for _, url := range r.options.URLs {
-		if url == "" {
+	final := make([]string, 0, len(r.options.URLs))
+	hasExplicitStdin := false
+
+	for _, rawURL := range r.options.URLs {
+		value := normalizeInput(rawURL)
+		if value == "" {
 			continue
 		}
-		value := normalizeInput(url)
+		if value == "-" {
+			hasExplicitStdin = true
+			continue
+		}
 		if _, ok := values[value]; !ok {
 			values[value] = struct{}{}
+			final = append(final, value)
 		}
 	}
-	if r.stdin {
+
+	if r.stdin && (len(final) == 0 || hasExplicitStdin) {
 		scanner := bufio.NewScanner(os.Stdin)
 		for scanner.Scan() {
 			value := normalizeInput(scanner.Text())
+			if value == "" {
+				continue
+			}
 			if _, ok := values[value]; !ok {
 				values[value] = struct{}{}
+				final = append(final, value)
 			}
 		}
 		if err := scanner.Err(); err != nil {
 			gologger.Warning().Msgf("Could not read from stdin: %s", err)
 		}
 	}
-	final := make([]string, 0, len(values))
-	for k := range values {
-		final = append(final, k)
-	}
+
 	return final
 }
 
@@ -180,7 +190,7 @@ func initExampleFormFillConfig() error {
 	}
 	exampleConfig, err := os.Create(defaultConfig)
 	if err != nil {
-		return errkit.Wrap(err, "could not get home directory")
+		return errkit.Wrap(err, "could not create example form config")
 	}
 	defer func() {
 		if err := exampleConfig.Close(); err != nil {

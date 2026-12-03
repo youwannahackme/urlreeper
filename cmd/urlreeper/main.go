@@ -74,7 +74,7 @@ func main() {
 			return
 		}
 		gologger.Error().Msgf("could not create runner: %s\n", err)
-		os.Exit(0)
+		os.Exit(1)
 	}
 	defer func() {
 		if err := urlreeperRunner.Close(); err != nil {
@@ -112,7 +112,7 @@ func main() {
 	}
 	defer func() {
 		if pprofServer != nil {
-			defer pprofServer.Stop()
+			pprofServer.Stop()
 		}
 	}()
 
@@ -143,9 +143,14 @@ func readFlags() (*goflags.FlagSet, error) {
 	flagSet.SetDescription(`URLReeper is a fast crawler focused on execution in automation
 pipelines offering both headless and non-headless crawling.`)
 
+	var (
+		listInputs goflags.StringSlice
+		jsonlFlag  bool
+	)
+
 	flagSet.CreateGroup("input", "Input",
 		flagSet.StringSliceVarP(&options.URLs, "url", "u", nil, "target url / list to crawl", goflags.FileCommaSeparatedStringSliceOptions),
-		flagSet.StringSliceVarP(&options.URLs, "list", "l", nil, "target list to crawl", goflags.FileCommaSeparatedStringSliceOptions),
+		flagSet.StringSliceVarP(&listInputs, "list", "l", nil, "target list to crawl (file or '-' for stdin)", goflags.FileCommaSeparatedStringSliceOptions),
 		flagSet.BoolVarP(&options.Passive, "passive", "ps", false, "enable passive URL discovery from web archives (Wayback Machine, AlienVault OTX)"),
 		flagSet.StringVar(&options.Resume, "resume", "", "resume scan using resume.cfg"),
 		flagSet.StringSliceVarP(&options.Exclude, "exclude", "e", nil, "exclude host matching specified filter ('cdn', 'private-ips', cidr, ip, regex)", goflags.CommaSeparatedStringSliceOptions),
@@ -178,9 +183,9 @@ pipelines offering both headless and non-headless crawling.`)
 		flagSet.StringVarP(&options.Strategy, "strategy", "s", "depth-first", "Visit strategy (depth-first, breadth-first)"),
 		flagSet.BoolVarP(&options.IgnoreQueryParams, "ignore-query-params", "iqp", false, "Ignore crawling same path with different query-param values"),
 		flagSet.BoolVarP(&options.FilterSimilar, "filter-similar", "fsu", false, "filter crawling of similar looking URLs (e.g., /users/123 and /users/456)"),
-		flagSet.IntVarP(&options.FilterSimilarThreshold, "filter-similar-threshold", "fst", 10, "number of distinct values before a path position is treated as parameter (default 10)"),
+		flagSet.IntVarP(&options.FilterSimilarThreshold, "filter-similar-threshold", "fst", 10, "number of distinct values before a path position is treated as parameter"),
 		flagSet.BoolVarP(&options.TlsImpersonate, "tls-impersonate", "tlsi", false, "enable experimental client hello (ja3) tls randomization"),
-		flagSet.BoolVarP(&options.DisableRedirects, "disable-redirects", "dr", false, "disable following redirects (default false)"),
+		flagSet.BoolVarP(&options.DisableRedirects, "disable-redirects", "dr", false, "disable following redirects"),
 		flagSet.BoolVarP(&options.PathClimb, "path-climb", "pc", false, "enable path climb (auto crawl parent paths)"),
 		flagSet.BoolVarP(&options.KnowledgeBase, "knowledge-base", "kb", false, "enable knowledge base classification"),
 		flagSet.BoolVar(&options.Secrets, "kb-secrets", false, "enable secrets extractor in the knowledge base"),
@@ -190,7 +195,7 @@ pipelines offering both headless and non-headless crawling.`)
 	)
 
 	flagSet.CreateGroup("debug", "Debug",
-		flagSet.BoolVarP(&options.HealthCheck, "hc", "health-check", false, "run diagnostic check up"),
+		flagSet.BoolVarP(&options.HealthCheck, "health-check", "hc", false, "run diagnostic check up"),
 		flagSet.StringVarP(&options.ErrorLogFile, "error-log", "elog", "", "file to write sent requests error log"),
 		flagSet.BoolVar(&options.PprofServer, "pprof-server", false, "enable pprof server"),
 	)
@@ -266,7 +271,7 @@ pipelines offering both headless and non-headless crawling.`)
 		flagSet.BoolVarP(&options.ListOutputFields, "list-output-fields", "lof", false, "list of fields to output in jsonl format"),
 		flagSet.StringSliceVarP(&options.ExcludeOutputFields, "exclude-output-fields", "eof", nil, "exclude fields from jsonl output", goflags.CommaSeparatedStringSliceOptions),
 		flagSet.BoolVarP(&options.JSON, "json", "j", false, "write output in jsonl format"),
-		flagSet.BoolVar(&options.JSON, "jsonl", false, "write output in jsonl format"),
+		flagSet.BoolVar(&jsonlFlag, "jsonl", false, "write output in jsonl format"),
 		flagSet.BoolVarP(&options.NoColors, "no-color", "nc", false, "disable output content coloring (ANSI escape codes)"),
 		flagSet.BoolVar(&options.Silent, "silent", false, "display output only"),
 		flagSet.BoolVarP(&options.Verbose, "verbose", "v", false, "display verbose output"),
@@ -278,8 +283,15 @@ pipelines offering both headless and non-headless crawling.`)
 		return nil, errkit.Wrap(err, "could not parse flags")
 	}
 
-	if len(options.URLs) == 0 && len(os.Args) > 1 {
-		for _, arg := range os.Args[1:] {
+	if len(listInputs) > 0 {
+		options.URLs = append(options.URLs, listInputs...)
+	}
+	if jsonlFlag {
+		options.JSON = true
+	}
+
+	if len(options.URLs) == 0 && flagSet.CommandLine != nil {
+		for _, arg := range flagSet.CommandLine.Args() {
 			if !strings.HasPrefix(arg, "-") && (strings.HasPrefix(arg, "http://") || strings.HasPrefix(arg, "https://")) {
 				options.URLs = append(options.URLs, arg)
 			}

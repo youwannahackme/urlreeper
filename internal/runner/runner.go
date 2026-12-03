@@ -3,7 +3,9 @@ package runner
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strconv"
+	"sync"
 
 	"github.com/projectdiscovery/gologger"
 	"github.com/youwannahackme/urlreeper/pkg/engine"
@@ -18,7 +20,6 @@ import (
 	fileutil "github.com/projectdiscovery/utils/file"
 	iputil "github.com/projectdiscovery/utils/ip"
 	mapsutil "github.com/projectdiscovery/utils/maps"
-	updateutils "github.com/projectdiscovery/utils/update"
 	"go.uber.org/multierr"
 )
 
@@ -31,6 +32,8 @@ type Runner struct {
 	options        *types.Options
 	state          *RunnerState
 	networkpolicy  *networkpolicy.NetworkPolicy
+	closeOnce      sync.Once
+	closeErr       error
 }
 
 type RunnerState struct {
@@ -53,7 +56,9 @@ func New(options *types.Options) (*Runner, error) {
 		if err != nil {
 			return nil, err
 		}
-		options.URLs = mapsutil.GetKeys(runnerState.InFlightUrls.GetAll())
+		if runnerState.InFlightUrls != nil {
+			options.URLs = mapsutil.GetKeys(runnerState.InFlightUrls.GetAll())
+		}
 	}
 	options.ConfigureOutput()
 	if !options.Silent {
@@ -63,17 +68,6 @@ func New(options *types.Options) (*Runner, error) {
 	if options.Version {
 		gologger.Info().Msgf("Current version: %s", version)
 		return nil, nil
-	}
-
-	if !options.DisableUpdateCheck {
-		latestVersion, err := updateutils.GetToolVersionCallback("urlreeper", version)()
-		if err != nil {
-			if options.Verbose {
-				gologger.Error().Msgf("urlreeper version check failed: %v", err.Error())
-			}
-		} else {
-			gologger.Info().Msgf("Current urlreeper version %v %v", version, updateutils.GetVersionDescription(version, latestVersion))
-		}
 	}
 
 	if err := initExampleFormFillConfig(); err != nil {
@@ -95,7 +89,7 @@ func New(options *types.Options) (*Runner, error) {
 	var crawler engine.Engine
 
 	switch {
-case options.ChromeWSUrl != "":
+	case options.ChromeWSUrl != "":
 		// When connecting to existing browser via WebSocket URL,
 		// use pure headless engine with advanced crawling features
 		crawler, err = headless.New(crawlerOptions)
@@ -107,7 +101,8 @@ case options.ChromeWSUrl != "":
 		crawler, err = standard.New(crawlerOptions)
 	}
 	if err != nil {
-		return nil, errkit.Wrap(err, "could not create standard crawler")
+		_ = crawlerOptions.Close()
+		return nil, errkit.Wrap(err, "could not create crawler")
 	}
 
 	var npOptions networkpolicy.Options
@@ -136,7 +131,12 @@ case options.ChromeWSUrl != "":
 		}
 	}
 
-	np, _ := networkpolicy.New(npOptions)
+	np, err := networkpolicy.New(npOptions)
+	if err != nil {
+		_ = crawler.Close()
+		_ = crawlerOptions.Close()
+		return nil, errkit.Wrap(err, "could not create network policy")
+	}
 	runner := &Runner{
 		options:        options,
 		stdin:          fileutil.HasStdin(),
@@ -149,18 +149,30 @@ case options.ChromeWSUrl != "":
 	return runner, nil
 }
 
-// Close closes the runner releasing resources
+// Close closes the runner releasing resources (safe to call multiple times)
 func (r *Runner) Close() error {
-	return multierr.Combine(
-		r.crawler.Close(),
-		r.crawlerOptions.Close(),
-	)
+	r.closeOnce.Do(func() {
+		var errs error
+		if r.crawler != nil {
+			errs = multierr.Append(errs, r.crawler.Close())
+		}
+		if r.crawlerOptions != nil {
+			errs = multierr.Append(errs, r.crawlerOptions.Close())
+		}
+		r.closeErr = errs
+	})
+	return r.closeErr
 }
 
 func (r *Runner) SaveState(resumeFilename string) error {
-	runnerState := r.state
-	data, _ := json.Marshal(runnerState)
-	return os.WriteFile(resumeFilename, data, os.ModePerm)
+	if err := os.MkdirAll(filepath.Dir(resumeFilename), 0755); err != nil {
+		return err
+	}
+	data, err := json.Marshal(r.state)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(resumeFilename, data, 0600)
 }
 
 func expandCIDRInputValue(value string) []string {
