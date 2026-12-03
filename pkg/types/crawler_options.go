@@ -117,19 +117,23 @@ func NewCrawlerOptions(options *Options) (*CrawlerOptions, error) {
 		FilterPageType:        options.FilterPageType,
 	}
 
-	for _, mr := range options.OutputMatchRegex {
-		cr, err := regexp.Compile(mr)
-		if err != nil {
-			return nil, errkit.Wrap(err, "Invalid value for match regex option")
+	if len(outputOptions.MatchRegex) == 0 {
+		for _, mr := range options.OutputMatchRegex {
+			cr, err := regexp.Compile(mr)
+			if err != nil {
+				return nil, errkit.Wrap(err, "Invalid value for match regex option")
+			}
+			outputOptions.MatchRegex = append(outputOptions.MatchRegex, cr)
 		}
-		outputOptions.MatchRegex = append(outputOptions.MatchRegex, cr)
 	}
-	for _, fr := range options.OutputFilterRegex {
-		cr, err := regexp.Compile(fr)
-		if err != nil {
-			return nil, errkit.Wrap(err, "Invalid value for filter regex option")
+	if len(outputOptions.FilterRegex) == 0 {
+		for _, fr := range options.OutputFilterRegex {
+			cr, err := regexp.Compile(fr)
+			if err != nil {
+				return nil, errkit.Wrap(err, "Invalid value for filter regex option")
+			}
+			outputOptions.FilterRegex = append(outputOptions.FilterRegex, cr)
 		}
-		outputOptions.FilterRegex = append(outputOptions.FilterRegex, cr)
 	}
 
 	outputWriter, err := output.New(outputOptions)
@@ -215,8 +219,13 @@ func (c *CrawlerOptions) Close() error {
 			_ = closer.Close()
 		}
 	}
-	c.UniqueFilter.Close()
-	return c.OutputWriter.Close()
+	if c.UniqueFilter != nil {
+		c.UniqueFilter.Close()
+	}
+	if c.OutputWriter != nil {
+		return c.OutputWriter.Close()
+	}
+	return nil
 }
 
 func (c *CrawlerOptions) ValidatePath(path string) bool {

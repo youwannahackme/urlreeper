@@ -49,3 +49,18 @@ func TestPopBackwardCompatible(t *testing.T) {
 	item := <-items
 	require.Equal(t, "item1", item)
 }
+
+func TestPopNowAndNotify(t *testing.T) {
+	q, err := New("depth-first", 5)
+	require.NoError(t, err)
+	require.Nil(t, q.PopNow())
+
+	q.Push("a", 0)
+	select {
+	case <-q.Notify():
+	case <-time.After(time.Second):
+		t.Fatal("expected notify signal after Push")
+	}
+	require.Equal(t, "a", q.PopNow())
+	require.Nil(t, q.PopNow())
+}

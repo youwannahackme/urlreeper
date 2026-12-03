@@ -15,10 +15,16 @@ func TestParseLinkTag(t *testing.T) {
 }
 
 func TestParseRefreshTag(t *testing.T) {
-	header := "999; url=/test/headers/refresh.found"
+	require.Equal(t, "/test/headers/refresh.found", ParseRefreshTag("999; url=/test/headers/refresh.found"))
+	require.Equal(t, "https://example.com/next", ParseRefreshTag("0; URL=https://example.com/next"))
+	require.Equal(t, "/quoted/path", ParseRefreshTag(`5; URL="/quoted/path"`))
+	require.Equal(t, "/single", ParseRefreshTag(`5; Url='/single';`))
+	require.Equal(t, "", ParseRefreshTag("5"))
+}
 
-	values := ParseRefreshTag(header)
-	require.Equal(t, "/test/headers/refresh.found", values, "could not parse correct links")
+func TestReplaceAllQueryParam(t *testing.T) {
+	require.Equal(t, "https://example.com/search?a&b", ReplaceAllQueryParam("https://example.com/search?a=1&b=2", ""))
+	require.Equal(t, "https://example.com/search?a=x&b=x", ReplaceAllQueryParam("https://example.com/search?a=1&b=2", "x"))
 }
 
 func TestExtractParentPaths(t *testing.T) {

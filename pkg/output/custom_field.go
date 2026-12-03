@@ -134,7 +134,7 @@ func initCustomFieldConfigFile() (string, error) {
 	}
 	customFieldConfig, err := os.Create(defaultConfig)
 	if err != nil {
-		return "", errkit.Wrap(err, "customfield: could not get home directory")
+		return "", errkit.Wrap(err, "customfield: could not create custom field config")
 	}
 	defer func() {
 		if err := customFieldConfig.Close(); err != nil {

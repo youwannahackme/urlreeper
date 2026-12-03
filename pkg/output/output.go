@@ -183,10 +183,12 @@ func (w *StandardWriter) Write(result *Result) error {
 	}
 
 	if len(w.storeFields) > 0 {
+		w.outputMutex.Lock()
 		storeFields(result, w.storeFields)
+		w.outputMutex.Unlock()
 	}
 
-	if !w.extensionValidator.ValidatePath(result.Request.URL) {
+	if w.extensionValidator != nil && !w.extensionValidator.ValidatePath(result.Request.URL) {
 		return errors.New("result does not match extension filter")
 	}
 
@@ -209,7 +211,11 @@ func (w *StandardWriter) Write(result *Result) error {
 	var err error
 
 	if w.storeResponse && result.HasResponse() {
-		if fileName, fileWriter, err := getResponseFile(w.storeResponseDir, result.Response.Resp.Request.URL.String()); err == nil {
+		respURL := result.Request.URL
+		if result.Response.Resp.Request != nil && result.Response.Resp.Request.URL != nil {
+			respURL = result.Response.Resp.Request.URL.String()
+		}
+		if fileName, fileWriter, err := getResponseFile(w.storeResponseDir, respURL); err == nil {
 			if absPath, err := filepath.Abs(fileName); err == nil {
 				fileName = absPath
 			}
@@ -294,21 +300,25 @@ func (w *StandardWriter) WriteErr(errMessage *Error) error {
 	return nil
 }
 
-// Close closes the output writer
+// Close closes the output writer safely (idempotent)
 func (w *StandardWriter) Close() error {
+	w.outputMutex.Lock()
+	defer w.outputMutex.Unlock()
+
+	var firstErr error
 	if w.outputFile != nil {
-		err := w.outputFile.Close()
-		if err != nil {
-			return err
+		if err := w.outputFile.Close(); err != nil && firstErr == nil {
+			firstErr = err
 		}
+		w.outputFile = nil
 	}
 	if w.errorFile != nil {
-		err := w.errorFile.Close()
-		if err != nil {
-			return err
+		if err := w.errorFile.Close(); err != nil && firstErr == nil {
+			firstErr = err
 		}
+		w.errorFile = nil
 	}
-	return nil
+	return firstErr
 }
 
 func createFileNameNoClobber(file string) string {

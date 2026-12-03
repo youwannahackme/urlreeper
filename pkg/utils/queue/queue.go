@@ -23,6 +23,7 @@ type Queue struct {
 	Strategy      Strategy
 	stack         *stack
 	priorityQueue *priorityQueue
+	notify        chan struct{}
 }
 
 // New creates a new queue from the type specified.
@@ -37,6 +38,7 @@ func New(strategyName string, timeout int) (*Queue, error) {
 		Timeout:       time.Duration(timeout) * time.Second,
 		stack:         newStack(),
 		priorityQueue: newPriorityQueue(),
+		notify:        make(chan struct{}, 1),
 	}
 
 	return queue, nil
@@ -60,14 +62,40 @@ func (q *Queue) Len() int {
 // Push pushes an element with an optional priority into the queue.
 func (q *Queue) Push(x interface{}, priority int) {
 	q.Lock()
-	defer q.Unlock()
-
 	switch q.Strategy {
 	case BreadthFirst:
 		q.priorityQueue.Push(x, priority)
 	case DepthFirst:
 		q.stack.Push(x)
 	}
+	notify := q.notify
+	q.Unlock()
+
+	if notify != nil {
+		select {
+		case notify <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// PopNow immediately pops the next element from the queue or returns nil if empty.
+func (q *Queue) PopNow() interface{} {
+	q.Lock()
+	defer q.Unlock()
+
+	switch q.Strategy {
+	case BreadthFirst:
+		return q.priorityQueue.Pop()
+	case DepthFirst:
+		return q.stack.Pop()
+	}
+	return nil
+}
+
+// Notify returns a channel signaled whenever a new item is pushed to the queue.
+func (q *Queue) Notify() <-chan struct{} {
+	return q.notify
 }
 
 // Pop pops elements from the queue (backward-compatible, no context).
@@ -108,6 +136,7 @@ func (q *Queue) PopWithContext(ctx context.Context) chan interface{} {
 					select {
 					case <-ctx.Done():
 						return
+					case <-q.notify:
 					case <-time.After(1 * time.Second):
 					}
 					continue

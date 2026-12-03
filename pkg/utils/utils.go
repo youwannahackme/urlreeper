@@ -52,12 +52,15 @@ func ParseLinkTag(value string) []string {
 
 // ParseRefreshTag parses refresh tag values returning found urls
 func ParseRefreshTag(value string) string {
-	chunks := strings.Split(value, "url=")
-	if len(chunks) < 2 {
+	lower := strings.ToLower(value)
+	idx := strings.Index(lower, "url=")
+	if idx == -1 {
 		return ""
 	}
-	chunk := chunks[1]
+	chunk := strings.TrimSpace(value[idx+4:])
 	chunk = strings.TrimSuffix(chunk, ";")
+	chunk = strings.TrimSpace(chunk)
+	chunk = strings.Trim(chunk, "'\"")
 	if chunk == "" {
 		return ""
 	}
@@ -85,7 +88,7 @@ func ReplaceAllQueryParam(reqUrl, val string) string {
 	}
 	params := u.Query()
 	params.Iterate(func(key string, value []string) bool {
-		params.Set(key, "")
+		params.Set(key, val)
 		return true
 	})
 	u.RawQuery = params.Encode()
