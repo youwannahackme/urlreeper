@@ -136,7 +136,7 @@ func New(opts Options) (*Crawler, error) {
 		directory := opts.DiagnosticsDir
 		if directory == "" {
 			cwd, _ := os.Getwd()
-			directory = filepath.Join(cwd, fmt.Sprintf("urlreeper-diagnostics-%s", time.Now().Format(time.RFC3339)))
+			directory = filepath.Join(cwd, fmt.Sprintf("urlreeper-diagnostics-%s", time.Now().Format("20060102-150405")))
 		}
 
 		writer, err := diagnostics.NewWriter(directory)

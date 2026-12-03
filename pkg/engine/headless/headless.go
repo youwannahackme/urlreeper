@@ -1,6 +1,7 @@
 package headless
 
 import (
+	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -56,7 +57,10 @@ func newLogger(options *types.CrawlerOptions) *slog.Logger {
 		return options.Logger
 	}
 
-	writer := os.Stderr
+	var writer io.Writer = os.Stderr
+	if options.Options.Silent {
+		writer = io.Discard
+	}
 
 	// set global logger with custom options
 	level := slog.LevelInfo

@@ -97,11 +97,12 @@ func cleanDomain(input string) string {
 
 // fetchWayback queries Wayback Machine CDX API
 func fetchWayback(ctx context.Context, domain string, out chan<- string) error {
-	apiURL := fmt.Sprintf("%s?url=*.%s/*&output=json&fl=original&collapse=urlkey", waybackURLBase, domain)
+	apiURL := fmt.Sprintf("%s?url=*.%s/*&output=json&fl=original&collapse=urlkey", waybackURLBase, url.QueryEscape(domain))
 	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
 	if err != nil {
 		return err
 	}
+	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; urlreeper/1.7)")
 
 	client := &http.Client{Timeout: 30 * time.Second}
 	resp, err := client.Do(req)
@@ -143,11 +144,12 @@ type otxResponse struct {
 // fetchOTX queries AlienVault OTX URL list API
 func fetchOTX(ctx context.Context, domain string, out chan<- string) error {
 	// Query page 1 (up to 100 entries)
-	apiURL := fmt.Sprintf("%s/%s/url_list?limit=100&page=1", otxURLBase, domain)
+	apiURL := fmt.Sprintf("%s/%s/url_list?limit=100&page=1", otxURLBase, url.PathEscape(domain))
 	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
 	if err != nil {
 		return err
 	}
+	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; urlreeper/1.7)")
 
 	client := &http.Client{Timeout: 30 * time.Second}
 	resp, err := client.Do(req)

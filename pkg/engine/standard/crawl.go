@@ -131,7 +131,11 @@ func (c *Crawler) makeRequest(s *common.CrawlSession, request *navigation.Reques
 	}
 	// Only set the `response.Reader` and its URL after the parsing is successful to avoid accessing a nil pointer.
 	response.Reader = doc
-	response.Reader.Url, _ = url.Parse(request.URL)
+	if resp.Request != nil && resp.Request.URL != nil {
+		response.Reader.Url = resp.Request.URL
+	} else {
+		response.Reader.Url, _ = url.Parse(request.URL)
+	}
 
 	response.StatusCode = resp.StatusCode
 	response.Headers = utils.FlattenHeaders(resp.Header)

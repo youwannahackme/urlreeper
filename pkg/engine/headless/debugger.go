@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/projectdiscovery/gologger"
 )
 
 // ActiveURL represents a URL currently being processed
@@ -44,7 +46,7 @@ func NewCrawlDebugger(httpPort int) *CrawlDebugger {
 
 	go func() {
 		if err := cd.httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			fmt.Printf("Debug HTTP server error: %v\n", err)
+			gologger.Debug().Msgf("Debug HTTP server error: %v\n", err)
 		}
 	}()
 

@@ -5,6 +5,7 @@ import (
 
 	"github.com/youwannahackme/urlreeper/pkg/navigation"
 	"github.com/projectdiscovery/retryablehttp-go"
+	"go.uber.org/multierr"
 )
 
 type visitFunc func(ctx context.Context, URL string) ([]*navigation.Request, error)
@@ -47,9 +48,14 @@ func (k *KnownFiles) RequestWithContext(ctx context.Context, URL string) (naviga
 		ctx = context.Background()
 	}
 	for _, visitor := range k.parsers {
-		navRequests, err := visitor(ctx, URL)
-		if err != nil {
+		if ctx.Err() != nil {
+			err = multierr.Append(err, ctx.Err())
 			return navigationRequests, err
+		}
+		navRequests, visitErr := visitor(ctx, URL)
+		if visitErr != nil {
+			err = multierr.Append(err, visitErr)
+			continue
 		}
 		navigationRequests = append(navigationRequests, navRequests...)
 	}

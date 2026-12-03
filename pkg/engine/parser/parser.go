@@ -628,14 +628,21 @@ func bodyFormTagParser(resp *navigation.Response) (navigationRequests []*navigat
 
 // bodyMetaContentTagParser parses meta content tag from response
 func bodyMetaContentTagParser(resp *navigation.Response) (navigationRequests []*navigation.Request) {
+	srcURL := responseSourceURL(resp)
 	resp.Reader.Find("meta").Each(func(i int, item *goquery.Selection) {
 		header, ok := item.Attr("content")
 		if !ok {
 			return
 		}
+		if httpEquiv, hasEquiv := item.Attr("http-equiv"); hasEquiv && strings.EqualFold(strings.TrimSpace(httpEquiv), "refresh") {
+			if refreshURL := utils.ParseRefreshTag(header); refreshURL != "" {
+				navigationRequests = append(navigationRequests, navigation.NewNavigationRequestURLFromResponse(refreshURL, srcURL, "meta", "refresh", resp))
+				return
+			}
+		}
 		extracted := utils.ExtractRelativeEndpoints(header)
 		for _, item := range extracted {
-			navigationRequests = append(navigationRequests, navigation.NewNavigationRequestURLFromResponse(item, resp.Resp.Request.URL.String(), "meta", "refresh", resp))
+			navigationRequests = append(navigationRequests, navigation.NewNavigationRequestURLFromResponse(item, srcURL, "meta", "refresh", resp))
 		}
 	})
 	return

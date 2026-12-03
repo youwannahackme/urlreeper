@@ -570,6 +570,8 @@ func (b *BrowserPage) handlePageDialogBoxes() error {
 			doc, err := goquery.NewDocumentFromReader(bytes.NewReader(body))
 			if err != nil {
 				slog.Warn("could not parse response body", "error", err)
+			} else if doc != nil && httpreq != nil {
+				doc.Url = httpreq.URL
 			}
 			resp := &navigation.Response{
 				Body:          string(body),

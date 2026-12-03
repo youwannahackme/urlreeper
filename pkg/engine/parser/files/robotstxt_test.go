@@ -19,6 +19,7 @@ Disallow: /test/misc/known-files/robots.txt.found
 
 User-agent: *
 Disallow: /test/includes/
+Disallow:/test/nospace/
 
 # User-agent: Googlebot
 # Allow: /random/
@@ -35,5 +36,6 @@ Sitemap: https://example.com/sitemap.xml`
 	require.ElementsMatch(t, requests, []string{
 		"http://localhost/test/includes/",
 		"http://localhost/test/misc/known-files/robots.txt.found",
+		"http://localhost/test/nospace/",
 	}, "could not get correct elements")
 }

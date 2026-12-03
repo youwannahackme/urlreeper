@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"sync"
 	"time"
 
 	"github.com/go-rod/rod"
@@ -32,7 +33,9 @@ type Crawler struct {
 	// https://github.com/youwannahackme/urlreeper/issues/632
 	// https://github.com/projectdiscovery/httpx/issues/1425
 	// previousPIDs map[int32]struct{} // track already running PIDs
-	tempDir string
+	tempDir   string
+	closeOnce sync.Once
+	closeErr  error
 }
 
 // New returns a new standard crawler instance
@@ -110,21 +113,22 @@ func New(options *types.CrawlerOptions) (*Crawler, error) {
 	return crawler, nil
 }
 
-// Close closes the crawler process
+// Close closes the crawler process safely (idempotent)
 func (c *Crawler) Close() error {
-	if c.browser != nil {
-		_ = c.browser.Close()
-	}
-	if c.chromeLauncher != nil {
-		c.chromeLauncher.Kill()
-	}
-	if c.Options.Options.ChromeDataDir == "" {
-		if err := os.RemoveAll(c.tempDir); err != nil {
-			return err
+	c.closeOnce.Do(func() {
+		if c.browser != nil {
+			_ = c.browser.Close()
 		}
-	}
-	// processutil.CloseProcesses(processutil.IsChromeProcess, c.previousPIDs)
-	return nil
+		if c.chromeLauncher != nil {
+			c.chromeLauncher.Kill()
+		}
+		if c.Options != nil && c.Options.Options != nil && c.Options.Options.ChromeDataDir == "" && c.tempDir != "" {
+			if err := os.RemoveAll(c.tempDir); err != nil {
+				c.closeErr = err
+			}
+		}
+	})
+	return c.closeErr
 }
 
 // Crawl crawls a URL with the specified options
@@ -150,9 +154,14 @@ func (c *Crawler) Crawl(rootURL string) error {
 // on the same browser instance. Multiple concurrent page operations cause
 // race conditions, navigation conflicts, and network interception issues.
 func (c *Crawler) Do(crawlSession *common.CrawlSession, doRequest common.DoRequestFunc) error {
-	for item := range crawlSession.Queue.PopWithContext(crawlSession.Ctx) {
+	for {
 		if ctxErr := crawlSession.Ctx.Err(); ctxErr != nil {
 			return ctxErr
+		}
+
+		item := crawlSession.Queue.PopNow()
+		if item == nil {
+			break
 		}
 
 		req, ok := item.(*navigation.Request)
@@ -208,7 +217,7 @@ func (c *Crawler) Do(crawlSession *common.CrawlSession, doRequest common.DoReque
 			continue
 		case <-takeDone:
 		}
-		c.ApplyBackoff(crawlSession.Hostname)
+		c.ApplyBackoffWithContext(crawlSession.Ctx, crawlSession.Hostname)
 
 		if crawlSession.Ctx.Err() != nil {
 			continue
@@ -271,7 +280,6 @@ func buildChromeLauncher(options *types.CrawlerOptions, dataStore string) (*laun
 		Leakless(runtime.GOOS != "windows").
 		Set("disable-gpu", "true").
 		Set("ignore-certificate-errors", "true").
-		Set("ignore-certificate-errors", "1").
 		Set("disable-crash-reporter", "true").
 		Set("disable-notifications", "true").
 		Set("hide-scrollbars", "true").

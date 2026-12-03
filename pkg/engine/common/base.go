@@ -263,6 +263,12 @@ func (s *Shared) backoffFor(host string) *hostBackoff {
 
 // ApplyBackoff sleeps if the host has accumulated throttle signals.
 func (s *Shared) ApplyBackoff(host string) {
+	s.ApplyBackoffWithContext(context.Background(), host)
+}
+
+// ApplyBackoffWithContext sleeps if the host has accumulated throttle signals,
+// returning early if ctx is cancelled.
+func (s *Shared) ApplyBackoffWithContext(ctx context.Context, host string) {
 	b := s.backoffFor(host)
 	n := b.consecutive.Load()
 	if n <= 0 {
@@ -273,7 +279,16 @@ func (s *Shared) ApplyBackoff(host string) {
 		float64(backoffMax),
 	))
 	jitter := time.Duration(rand.Int64N(int64(delay) / 2))
-	time.Sleep(delay + jitter)
+	if ctx == nil {
+		time.Sleep(delay + jitter)
+		return
+	}
+	timer := time.NewTimer(delay + jitter)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+	case <-timer.C:
+	}
 }
 
 // RecordThrottle increments backoff state for a throttled host.
@@ -352,11 +367,20 @@ func (s *Shared) NewCrawlSessionWithURL(URL string) (*CrawlSession, error) {
 		if err != nil {
 			gologger.Warning().Msgf("Could not parse known files for %s: %s\n", URL, err)
 		}
+		for _, nr := range navigationRequests {
+			if nr != nil && nr.RootHostname == "" {
+				nr.RootHostname = hostname
+			}
+		}
 		s.Enqueue(queue, navigationRequests...)
 	}
 	httpclient, _, err := BuildHttpClient(s.Options.Dialer, s.Options.Options, func(resp *http.Response, depth int) {
-		body, _ := io.ReadAll(resp.Body)
+		limitReader := io.LimitReader(resp.Body, int64(s.Options.Options.BodyReadSize))
+		body, _ := io.ReadAll(limitReader)
 		reader, _ := goquery.NewDocumentFromReader(bytes.NewReader(body))
+		if reader != nil && resp.Request != nil && resp.Request.URL != nil {
+			reader.Url = resp.Request.URL
+		}
 		var technologyKeys []string
 		if s.Options.Wappalyzer != nil {
 			technologies := s.Options.Wappalyzer.Fingerprint(resp.Header, body)
@@ -407,9 +431,31 @@ type DoRequestFunc func(crawlSession *CrawlSession, req *navigation.Request) (*n
 // (due to timeout or manual cancellation). Returns an error if the context is cancelled.
 func (s *Shared) Do(crawlSession *CrawlSession, doRequest DoRequestFunc) error {
 	wg := sizedwaitgroup.New(s.Options.Options.Concurrency)
-	for item := range crawlSession.Queue.PopWithContext(crawlSession.Ctx) {
+	var active atomic.Int64
+	doneNotify := make(chan struct{}, 1)
+
+loop:
+	for {
 		if crawlSession.Ctx.Err() != nil {
 			break
+		}
+
+		item := crawlSession.Queue.PopNow()
+		if item == nil {
+			if active.Load() == 0 {
+				if crawlSession.Queue.Len() == 0 {
+					break
+				}
+				continue
+			}
+			select {
+			case <-crawlSession.Ctx.Done():
+				break loop
+			case <-crawlSession.Queue.Notify():
+			case <-doneNotify:
+			case <-time.After(100 * time.Millisecond):
+			}
+			continue
 		}
 
 		req, ok := item.(*navigation.Request)
@@ -440,20 +486,21 @@ func (s *Shared) Do(crawlSession *CrawlSession, doRequest DoRequestFunc) error {
 			continue
 		}
 
+		active.Add(1)
 		wg.Add()
-		// gologger.Debug().Msgf("Visiting: %v", req.URL) // not sure if this is needed
-		go func() {
-			defer wg.Done()
+		go func(req *navigation.Request, inScope bool) {
+			defer func() {
+				active.Add(-1)
+				select {
+				case doneNotify <- struct{}{}:
+				default:
+				}
+				wg.Done()
+			}()
 
 			// Race Take() against the session context so that workers
 			// don't block shutdown waiting for the next limiter tick
 			// (the limiter is bound to options.Context, not the session).
-			//
-			// Note: when the session is cancelled mid-Take, this inner
-			// goroutine outlives the worker and stays blocked on the
-			// limiter until the next tick or until RateLimit.Stop() is
-			// called by CrawlerOptions.Close(). The leak is therefore
-			// bounded by Close() and acceptable.
 			takeDone := make(chan struct{})
 			go func() {
 				if s.Options.HostRateLimit != nil {
@@ -468,7 +515,7 @@ func (s *Shared) Do(crawlSession *CrawlSession, doRequest DoRequestFunc) error {
 				return
 			case <-takeDone:
 			}
-			s.ApplyBackoff(crawlSession.Hostname)
+			s.ApplyBackoffWithContext(crawlSession.Ctx, crawlSession.Hostname)
 
 			if crawlSession.Ctx.Err() != nil {
 				return
@@ -522,7 +569,7 @@ func (s *Shared) Do(crawlSession *CrawlSession, doRequest DoRequestFunc) error {
 
 			navigationRequests := s.Options.Parser.ParseResponse(resp)
 			s.Enqueue(crawlSession.Queue, navigationRequests...)
-		}()
+		}(req, inScope)
 	}
 	wg.Wait()
 	return crawlSession.Ctx.Err()

@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/PuerkitoBio/goquery"
@@ -62,8 +63,9 @@ func (c *Crawler) navigateRequest(s *common.CrawlSession, request *navigation.Re
 		RequestStage: proto.FetchRequestStageResponse,
 	})
 
+	var routerMu sync.Mutex
 	xhrRequests := []navigation.Request{}
-	go pageRouter.Start(func(e *proto.FetchRequestPaused) error {
+	waitRouter := pageRouter.Start(func(e *proto.FetchRequestPaused) error {
 		URL, err := urlutil.Parse(e.Request.URL)
 		if err != nil {
 			return errkit.Wrap(err, "hybrid: could not parse URL")
@@ -141,7 +143,11 @@ func (c *Crawler) navigateRequest(s *common.CrawlSession, request *navigation.Re
 			ContentLength: httpresp.ContentLength,
 			KnowledgeBase: c.Options.BuildKnowledgeBase(string(body), httpreq, httpresp),
 		}
-		response.ContentLength = resp.ContentLength
+		routerMu.Lock()
+		if response != nil {
+			response.ContentLength = resp.ContentLength
+		}
+		routerMu.Unlock()
 
 		requestHeaders := make(map[string][]string)
 		for name, value := range e.Request.Headers {
@@ -169,15 +175,19 @@ func (c *Crawler) navigateRequest(s *common.CrawlSession, request *navigation.Re
 			} else {
 				networkReq.Headers = utils.FlattenHeaders(requestHeaders)
 			}
+			routerMu.Lock()
 			xhrRequests = append(xhrRequests, networkReq)
+			routerMu.Unlock()
 		}
 
 		// trim trailing /
 		normalizedheadlessURL := strings.TrimSuffix(e.Request.URL, "/")
 		matchOriginalURL := stringsutil.EqualFoldAny(request.URL, e.Request.URL, normalizedheadlessURL)
 		if matchOriginalURL {
+			routerMu.Lock()
 			request.Raw = string(rawBytesRequest)
 			response = resp
+			routerMu.Unlock()
 		}
 
 		// process the raw response
@@ -189,7 +199,8 @@ func (c *Crawler) navigateRequest(s *common.CrawlSession, request *navigation.Re
 			return nil
 		}
 		return FetchContinueRequest(page, e)
-	})() //nolint
+	})
+	go func() { _ = waitRouter() }()
 	defer func() {
 		if err := pageRouter.Stop(); err != nil {
 			gologger.Warning().Msgf("%s\n", err)
@@ -230,8 +241,11 @@ func (c *Crawler) navigateRequest(s *common.CrawlSession, request *navigation.Re
 
 	err = page.Navigate(request.URL)
 	if err != nil {
-		if c.Options.Options.DisableRedirects && response.IsRedirect() {
-			return response, nil
+		routerMu.Lock()
+		curResp := response
+		routerMu.Unlock()
+		if c.Options.Options.DisableRedirects && curResp != nil && curResp.IsRedirect() {
+			return curResp, nil
 		}
 		return nil, errkit.Wrap(err, "hybrid: could not navigate target")
 	}
@@ -249,12 +263,18 @@ func (c *Crawler) navigateRequest(s *common.CrawlSession, request *navigation.Re
 		waitTime := time.Duration(c.Options.Options.DOMWaitTime) * time.Second
 		gologger.Debug().Msgf("page-load-strategy=domcontentloaded: waiting %s for DOM\n", waitTime)
 		if waitTime > 0 {
-			time.Sleep(waitTime)
+			select {
+			case <-timeoutCtx.Done():
+			case <-time.After(waitTime):
+			}
 		}
 
 	case "load":
 		gologger.Debug().Msgf("page-load-strategy=load: basic load wait only\n")
-		time.Sleep(500 * time.Millisecond)
+		select {
+		case <-timeoutCtx.Done():
+		case <-time.After(500 * time.Millisecond):
+		}
 
 	default:
 		timeStable := time.Duration(c.Options.Options.TimeStable) * time.Second
@@ -361,13 +381,19 @@ func (c *Crawler) navigateRequest(s *common.CrawlSession, request *navigation.Re
 		return nil, errkit.Wrap(err, "hybrid: url could not be parsed")
 	}
 
-	if response == nil || response.Resp == nil {
+	routerMu.Lock()
+	finalResp := response
+	capturedXHR := make([]navigation.Request, len(xhrRequests))
+	copy(capturedXHR, xhrRequests)
+	routerMu.Unlock()
+
+	if finalResp == nil || finalResp.Resp == nil {
 		return nil, errors.New("hybrid: response is nil")
 	}
-	if response.Resp.Request == nil {
-		response.Resp.Request = &http.Request{URL: parsed.URL}
+	if finalResp.Resp.Request == nil {
+		finalResp.Resp.Request = &http.Request{URL: parsed.URL}
 	} else {
-		response.Resp.Request.URL = parsed.URL
+		finalResp.Resp.Request.URL = parsed.URL
 	}
 
 	// Create a copy of interpolated shadow DOM elements and parse them separately
@@ -375,29 +401,30 @@ func (c *Crawler) navigateRequest(s *common.CrawlSession, request *navigation.Re
 		var builder strings.Builder
 		traverseDOMNode(domResult.Root, &builder)
 
-		responseCopy := *response
+		responseCopy := *finalResp
 		responseCopy.Body = builder.String()
 
 		responseCopy.Reader, _ = goquery.NewDocumentFromReader(strings.NewReader(responseCopy.Body))
 		if responseCopy.Reader != nil {
+			responseCopy.Reader.Url = parsed.URL
 			navigationRequests := c.Options.Parser.ParseResponse(&responseCopy)
 			c.Enqueue(s.Queue, navigationRequests...)
 		}
 	}
 
-	response.Body = body
-	response.Reader, err = goquery.NewDocumentFromReader(strings.NewReader(response.Body))
+	finalResp.Body = body
+	finalResp.Reader, err = goquery.NewDocumentFromReader(strings.NewReader(finalResp.Body))
 	if err != nil {
 		return nil, errkit.Wrap(err, "hybrid: could not parse html")
 	}
-	if response.Reader != nil {
-		response.Reader.Url, _ = url.Parse(request.URL)
+	if finalResp.Reader != nil {
+		finalResp.Reader.Url, _ = url.Parse(request.URL)
 		if c.Options.Options.FormExtraction {
-			response.Forms = append(response.Forms, utils.ParseFormFields(response.Reader)...)
+			finalResp.Forms = append(finalResp.Forms, utils.ParseFormFields(finalResp.Reader)...)
 		}
 	}
 
-	response.XhrRequests = xhrRequests
+	finalResp.XhrRequests = capturedXHR
 
 	// enqueue JS-triggered navigation URLs that were detected
 	navigatedURLs.Each(func(i int, navURL string) error {
@@ -416,7 +443,7 @@ func (c *Crawler) navigateRequest(s *common.CrawlSession, request *navigation.Re
 		return nil
 	})
 
-	return response, nil
+	return finalResp, nil
 }
 
 func (c *Crawler) addHeadersToPage(page *rod.Page) {

@@ -39,6 +39,10 @@ func (r *sitemapXmlCrawler) Visit(ctx context.Context, URL string) (navigationRe
 		}
 	}()
 
+	if resp.StatusCode != http.StatusOK {
+		return nil, nil
+	}
+
 	navigationRequests, err = r.parseReader(resp.Body, resp)
 	if err != nil {
 		return nil, errkit.Wrap(err, "sitemapcrawler: could not parse sitemap")
@@ -60,21 +64,27 @@ func (r *sitemapXmlCrawler) parseReader(reader io.Reader, resp *http.Response) (
 	if err := xml.NewDecoder(reader).Decode(&sitemap); err != nil {
 		return nil, errkit.Wrap(err, "sitemapcrawler: could not decode xml")
 	}
+	rootHost := ""
+	if resp != nil && resp.Request != nil && resp.Request.URL != nil {
+		rootHost = resp.Request.URL.Hostname()
+	}
 	for _, url := range sitemap.URLs {
 		navResp := &navigation.Response{
-			Depth:      2,
-			Resp:       resp,
-			StatusCode: resp.StatusCode,
-			Headers:    utils.FlattenHeaders(resp.Header),
+			Depth:        2,
+			RootHostname: rootHost,
+			Resp:         resp,
+			StatusCode:   resp.StatusCode,
+			Headers:      utils.FlattenHeaders(resp.Header),
 		}
 		navigationRequests = append(navigationRequests, navigation.NewNavigationRequestURLFromResponse(strings.Trim(url.Loc, " \t\n"), resp.Request.URL.String(), "file", "sitemapxml", navResp))
 	}
 	for _, url := range sitemap.Sitemap {
 		navResp := &navigation.Response{
-			Depth:      2,
-			Resp:       resp,
-			StatusCode: resp.StatusCode,
-			Headers:    utils.FlattenHeaders(resp.Header),
+			Depth:        2,
+			RootHostname: rootHost,
+			Resp:         resp,
+			StatusCode:   resp.StatusCode,
+			Headers:      utils.FlattenHeaders(resp.Header),
 		}
 		navigationRequests = append(navigationRequests, navigation.NewNavigationRequestURLFromResponse(strings.Trim(url.Loc, " \t\n"), resp.Request.URL.String(), "file", "sitemapxml", navResp))
 	}

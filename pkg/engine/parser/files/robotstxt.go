@@ -39,26 +39,42 @@ func (r *robotsTxtCrawler) Visit(ctx context.Context, URL string) ([]*navigation
 		}
 	}()
 
+	if resp.StatusCode != http.StatusOK {
+		return nil, nil
+	}
+
 	return r.parseReader(resp.Body, resp)
 }
 
 func (r *robotsTxtCrawler) parseReader(reader io.Reader, resp *http.Response) (navigationRequests []*navigation.Request, err error) {
 	scanner := bufio.NewScanner(reader)
 	for scanner.Scan() {
-		text := scanner.Text()
-		splitted := strings.SplitN(text, ": ", 2)
+		text := strings.TrimSpace(scanner.Text())
+		if text == "" || strings.HasPrefix(text, "#") {
+			continue
+		}
+		splitted := strings.SplitN(text, ":", 2)
 		if len(splitted) < 2 {
 			continue
 		}
-		directive := strings.ToLower(splitted[0])
+		directive := strings.ToLower(strings.TrimSpace(splitted[0]))
+		value := strings.TrimSpace(splitted[1])
+		if value == "" {
+			continue
+		}
 		if strings.HasPrefix(directive, "allow") || strings.EqualFold(directive, "disallow") {
-			navResp := &navigation.Response{
-				Depth:      2,
-				Resp:       resp,
-				StatusCode: resp.StatusCode,
-				Headers:    utils.FlattenHeaders(resp.Header),
+			rootHost := ""
+			if resp != nil && resp.Request != nil && resp.Request.URL != nil {
+				rootHost = resp.Request.URL.Hostname()
 			}
-			navRequest := navigation.NewNavigationRequestURLFromResponse(strings.Trim(splitted[1], " "), resp.Request.URL.String(), "file", "robotstxt", navResp)
+			navResp := &navigation.Response{
+				Depth:        2,
+				RootHostname: rootHost,
+				Resp:         resp,
+				StatusCode:   resp.StatusCode,
+				Headers:      utils.FlattenHeaders(resp.Header),
+			}
+			navRequest := navigation.NewNavigationRequestURLFromResponse(value, resp.Request.URL.String(), "file", "robotstxt", navResp)
 			navigationRequests = append(navigationRequests, navRequest)
 		}
 	}
